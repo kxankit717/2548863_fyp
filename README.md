@@ -1,4 +1,4 @@
-# Bchat Expense Tracker
+# ArthaPragya Expense Tracker
 
 A gradual rebuild of the Expense Management System. This first version includes the landing page, separate signup and login pages, and transaction entry. The Overview, Dashboard, and Reports workspace pages are intentionally blank. Stripe, chatbot, and other features are not included.
 
