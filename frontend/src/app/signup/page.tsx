@@ -1,0 +1,65 @@
+"use client";
+
+import Link from "next/link";
+import { FormEvent, useState } from "react";
+import { useRouter } from "next/navigation";
+import { api, User } from "@/lib/api";
+
+export default function SignupPage() {
+  const router = useRouter();
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [working, setWorking] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setWorking(true);
+    setError("");
+    try {
+      await api<User>("/api/auth/register", { method: "POST", body: JSON.stringify({ name, email, password }) });
+      router.push("/overview");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not create your account.");
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  return (
+    <main className="auth-page">
+      <section className="auth-story">
+        <Link className="brand" href="/">बchat<span>.</span></Link>
+        <div className="story-copy">
+          <p className="eyebrow">YOUR MONEY, WITH MORE CLARITY</p>
+          <h1>Small habits.<br />Stronger finances.</h1>
+          <p>Bring your spending into focus, understand your patterns, and make your next move with confidence.</p>
+          <div className="story-metrics">
+            <div><strong>01</strong><span>Track every transaction</span></div>
+            <div><strong>02</strong><span>Keep your records organized</span></div>
+            <div><strong>03</strong><span>Build healthier habits</span></div>
+          </div>
+        </div>
+        <p className="story-foot">A calmer way to manage everyday money.</p>
+      </section>
+      <section className="auth-panel">
+        <div className="auth-card">
+          <p className="eyebrow">GET STARTED</p>
+          <h2>Create your account</h2>
+          <p className="muted">Your finances, organized in one place.</p>
+          {error && <div className="alert" role="alert">{error}</div>}
+          <form className="stack-form" onSubmit={submit}>
+            <label>Name<input required maxLength={100} autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} placeholder="Your name" /></label>
+            <label>Email<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" /></label>
+            <label>Password<input required type="password" minLength={8} maxLength={128} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="At least 8 characters" /></label>
+            <button className="button button-dark full-width" disabled={working}>{working ? "Please wait…" : "Create account"}<span>→</span></button>
+          </form>
+          <p className="switch-auth">Already have an account? <Link href="/login">Sign in</Link></p>
+          <Link className="back-home" href="/">← Back to home</Link>
+          <p className="privacy-note">Your account is stored in this app&apos;s local database.</p>
+        </div>
+      </section>
+    </main>
+  );
+}
