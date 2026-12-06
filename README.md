@@ -2,6 +2,8 @@
 
 A gradual rebuild of the Expense Management System. This first version includes the landing page, separate signup and login pages, and transaction entry. The Overview, Dashboard, and Reports workspace pages are intentionally blank. Stripe, chatbot, and other features are not included.
 
+All transaction amounts are denominated in Nepalese rupees (NPR / रु). Changing the display currency does not convert existing numeric amounts; existing entries are treated as NPR.
+
 ## Requirements
 
 - Node.js 20.9+

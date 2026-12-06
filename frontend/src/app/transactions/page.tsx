@@ -3,16 +3,13 @@
 import { FormEvent, useEffect, useState } from "react";
 import WorkspaceShell from "@/components/WorkspaceShell";
 import { api, Transaction } from "@/lib/api";
+import { formatNpr } from "@/lib/currency";
 
 const expenseCategories = ["Food", "Transport", "Shopping", "Housing", "Health", "Entertainment", "Other"];
 
 function localDate(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-}
-
-function money(value: number): string {
-  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value);
 }
 
 export default function TransactionsPage() {
@@ -80,7 +77,7 @@ export default function TransactionsPage() {
                 <option value="expense">Expense</option><option value="deposit">Deposit</option>
               </select>
             </label>
-            <label>Amount (USD)<input required type="number" min="0.01" max="9999999999.99" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" /></label>
+            <label>Amount (NPR / रु)<input required type="number" min="0.01" max="9999999999.99" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" /></label>
             <label>Category
               {kind === "expense"
                 ? <select required value={category} onChange={(event) => setCategory(event.target.value)}>{expenseCategories.map((entry) => <option key={entry}>{entry}</option>)}</select>
@@ -102,7 +99,7 @@ export default function TransactionsPage() {
                     <td><div className="transaction-description"><span className={`transaction-kind ${row.kind}`}>{row.kind === "expense" ? "↘" : "↗"}</span><span><strong>{row.note || row.category}</strong><small>{row.kind === "expense" ? "Expense" : "Deposit"}</small></span></div></td>
                     <td>{new Date(`${row.occurred_on}T00:00:00`).toLocaleDateString()}</td>
                     <td><span className="category-chip">{row.category}</span></td>
-                    <td className={`amount-column ${row.kind === "expense" ? "negative" : "positive"}`}>{row.kind === "expense" ? "−" : "+"}{money(row.amount)}</td>
+                    <td className={`amount-column ${row.kind === "expense" ? "negative" : "positive"}`}>{row.kind === "expense" ? "−" : "+"}{formatNpr(row.amount)}</td>
                   </tr>
                 ))}</tbody>
               </table>

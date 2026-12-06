@@ -14,6 +14,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String, create_engine, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
+CURRENCY_CODE = "NPR"
+
 
 class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://fyp:fyp_dev_only@localhost:5434/fyp"
@@ -197,6 +199,7 @@ def transaction_dict(item: Transaction) -> dict:
         "id": item.id,
         "kind": item.kind,
         "amount": float(item.amount),
+        "currency": CURRENCY_CODE,
         "category": item.category,
         "note": item.note,
         "occurred_on": item.occurred_on.isoformat(),

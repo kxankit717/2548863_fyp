@@ -1,8 +1,11 @@
+import { CURRENCY_CODE } from "@/lib/currency";
+
 export type User = { id: number; name: string; email: string };
 export type Transaction = {
   id: number;
   kind: "expense" | "deposit";
   amount: number;
+  currency: typeof CURRENCY_CODE;
   category: string;
   note: string;
   occurred_on: string;

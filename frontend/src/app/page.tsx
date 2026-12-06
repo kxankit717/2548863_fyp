@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { formatNpr } from "@/lib/currency";
 
 export default function Home() {
   return (
@@ -39,11 +40,11 @@ export default function Home() {
             <span className="preview-dot">●</span>
           </div>
           <div className="preview-balance">
-            <span>Example balance</span><strong>$2,840.50</strong><small>Illustrative preview</small>
+            <span>Example balance</span><strong>{formatNpr(284000.5)}</strong><small>Illustrative preview</small>
           </div>
           <div className="preview-stats">
-            <div><span>Income</span><strong>+$3,600</strong></div>
-            <div><span>Expenses</span><strong>−$759.50</strong></div>
+            <div><span>Income</span><strong>+{formatNpr(60000)}</strong></div>
+            <div><span>Expenses</span><strong>−{formatNpr(7759.5)}</strong></div>
           </div>
           <div className="preview-bars" aria-hidden="true">
             {[43, 62, 49, 78, 56, 88, 68, 96, 61, 76, 52, 70].map((height, index) => (

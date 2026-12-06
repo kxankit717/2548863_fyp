@@ -35,6 +35,7 @@ def test_signup_login_and_add_transaction():
         )
         assert transaction.status_code == 201
         assert transaction.json()["amount"] == 18.25
+        assert transaction.json()["currency"] == "NPR"
         assert client.get("/api/transactions").json()[0]["note"] == "Lunch"
 
     with TestClient(app) as client:
