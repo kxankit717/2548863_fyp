@@ -1,11 +1,13 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import WorkspaceShell from "@/components/WorkspaceShell";
 import { api, Transaction } from "@/lib/api";
-import { formatNpr } from "@/lib/currency";
+import { formatCurrency, formatNpr } from "@/lib/currency";
 
 const expenseCategories = ["Food", "Transport", "Shopping", "Housing", "Health", "Entertainment", "Other"];
+const displayCurrencies = ["NPR", "USD", "EUR", "GBP", "INR"];
+type ExchangeRate = { base: string; target: string; rate: number; updated_at: string };
 
 function localDate(): string {
   const now = new Date();
@@ -13,6 +15,7 @@ function localDate(): string {
 }
 
 export default function TransactionsPage() {
+  const formRef = useRef<HTMLFormElement>(null);
   const [rows, setRows] = useState<Transaction[]>([]);
   const [kind, setKind] = useState<"expense" | "deposit">("expense");
   const [amount, setAmount] = useState("");
@@ -21,6 +24,9 @@ export default function TransactionsPage() {
   const [occurredOn, setOccurredOn] = useState("");
   const [error, setError] = useState("");
   const [working, setWorking] = useState(false);
+  const [displayCurrency, setDisplayCurrency] = useState("NPR");
+  const [exchangeRate, setExchangeRate] = useState<ExchangeRate | null>(null);
+  const [rateError, setRateError] = useState("");
 
   useEffect(() => {
     api<Transaction[]>("/api/transactions")
@@ -30,6 +36,26 @@ export default function TransactionsPage() {
       })
       .catch((reason: Error) => setError(reason.message));
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    api<ExchangeRate>(`/api/currency/rate?target=${displayCurrency}`)
+      .then((rate) => {
+        if (active) {
+          setExchangeRate(rate);
+          setRateError("");
+        }
+      })
+      .catch((reason: Error) => {
+        if (active) {
+          setExchangeRate(null);
+          setRateError(reason.message);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [displayCurrency]);
 
   function changeKind(nextKind: "expense" | "deposit") {
     setKind(nextKind);
@@ -62,16 +88,62 @@ export default function TransactionsPage() {
     }
   }
 
+  async function payWithStripe() {
+    if (!formRef.current?.reportValidity()) return;
+    setWorking(true);
+    setError("");
+    try {
+      const checkout = await api<{ checkout_url: string }>("/api/payments/checkout", {
+        method: "POST",
+        body: JSON.stringify({
+          kind,
+          amount: Number(amount),
+          category,
+          note,
+          occurred_on: occurredOn,
+        }),
+      });
+      window.location.assign(checkout.checkout_url);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not start Stripe Checkout.");
+      setWorking(false);
+    }
+  }
+
+  const balanceNpr = rows.reduce(
+    (balance, row) => balance + (row.kind === "deposit" ? row.amount : -row.amount),
+    0,
+  );
+
   return (
     <WorkspaceShell>
       <div className="page-heading">
         <div><p className="eyebrow">YOUR MONEY IN, YOUR MONEY OUT</p><h1>Transactions</h1><p className="muted">Record and review your financial activity.</p></div>
       </div>
       {error && <div className="alert" role="alert">{error}</div>}
+      <article className="panel currency-balance">
+        <div>
+          <p className="eyebrow">AVAILABLE BALANCE</p>
+          <strong>{formatNpr(balanceNpr)}</strong>
+          <small>Ledger balance · NPR</small>
+        </div>
+        <label>Display currency
+          <select value={displayCurrency} onChange={(event) => setDisplayCurrency(event.target.value)}>
+            {displayCurrencies.map((currency) => <option key={currency}>{currency}</option>)}
+          </select>
+        </label>
+        <div className="converted-balance" aria-live="polite">
+          {displayCurrency === "NPR"
+            ? <><strong>{formatNpr(balanceNpr)}</strong><small>Original ledger amount</small></>
+            : exchangeRate
+              ? <><strong>{formatCurrency(balanceNpr * exchangeRate.rate, displayCurrency)}</strong><small>Estimate · 1 NPR = {exchangeRate.rate} {displayCurrency} · {exchangeRate.updated_at}</small></>
+              : <small>{rateError || "Loading exchange rate…"}</small>}
+        </div>
+      </article>
       <div className="transaction-layout">
         <article className="panel transaction-form-panel">
           <div className="panel-heading"><div><h2>Add a transaction</h2><p>Keep your records up to date.</p></div></div>
-          <form className="stack-form transaction-form" onSubmit={submit}>
+          <form ref={formRef} className="stack-form transaction-form" onSubmit={submit}>
             <label>Type
               <select value={kind} onChange={(event) => changeKind(event.target.value as "expense" | "deposit")}>
                 <option value="expense">Expense</option><option value="deposit">Deposit</option>
@@ -86,6 +158,10 @@ export default function TransactionsPage() {
             <label>Date<input required type="date" value={occurredOn} onChange={(event) => setOccurredOn(event.target.value)} /></label>
             <label>Description<input maxLength={255} value={note} onChange={(event) => setNote(event.target.value)} placeholder="What was it for?" /></label>
             <button className="button button-dark full-width" disabled={working}>{working ? "Saving…" : `Add ${kind}`}</button>
+            <button type="button" className="button button-outline full-width stripe-button" onClick={payWithStripe} disabled={working}>
+              {working ? "Opening Stripe…" : kind === "deposit" ? "Top up via Stripe (USD)" : "Pay expense via Stripe (USD)"}
+            </button>
+            <p className="payment-note">Stripe charges the NPR amount converted to USD. A successful payment is recorded in the NPR ledger after Stripe confirms it.</p>
           </form>
         </article>
         <article className="panel transactions-panel all-transactions">

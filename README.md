@@ -1,8 +1,8 @@
-# ArthaPragya: Expense Tracker
+# Artha Pragya Expense Tracker
 
-A gradual rebuild of the Expense Management System. This first version includes the landing page, separate signup and login pages, and transaction entry. The Overview, Dashboard, and Reports workspace pages are intentionally blank. Stripe, chatbot, and other features are not included.
+A gradual rebuild of the Expense Management System. This version includes the landing page, separate signup and login pages, transaction entry, Stripe Checkout for deposits and expenses, and an exchange-rate display for the NPR ledger. The Overview, Dashboard, and Reports workspace pages are intentionally blank. The chatbot and other features are not included.
 
-All transaction amounts are denominated in Nepalese rupees (NPR / रु). Changing the display currency does not convert existing numeric amounts; existing entries are treated as NPR.
+The app ledger remains in Nepalese rupees (NPR / रु). Stripe Checkout charges the converted USD amount; a verified payment records the original NPR amount in the app. Display-currency conversions are estimates only and do not alter stored transactions or move money between currencies.
 
 ## Requirements
 
@@ -24,6 +24,8 @@ All transaction amounts are denominated in Nepalese rupees (NPR / रु). Chang
    [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))
    ```
 
+   Add your Stripe **test-mode** secret key to `STRIPE_SECRET_KEY`. Never use or copy the credentials embedded in the legacy PHP files. You need a Stripe account registered in a Stripe-supported country; Nepal is not currently listed for direct account signup.
+
 2. Start PostgreSQL and the FastAPI backend. The database is published on host port `5434`; the API is at `http://localhost:8001`.
 
    ```powershell
@@ -42,6 +44,31 @@ All transaction amounts are denominated in Nepalese rupees (NPR / रु). Chang
 4. Open the frontend URL shown by Next.js (usually `http://localhost:3000`). If the original app is already using port 3000, Next.js will choose another available port.
 
 To stop the API and database, run `docker compose down` from the project folder. This preserves PostgreSQL data; do not use `docker compose down -v` unless you intend to delete it.
+
+## Test Stripe Checkout locally
+
+1. Add your Stripe test-mode secret key as `STRIPE_SECRET_KEY` in `backend\.env`, then rebuild/restart the API:
+
+   ```powershell
+   docker compose up --build -d
+   ```
+
+2. Install and authenticate the Stripe CLI, then forward Stripe test events to the local webhook:
+
+   ```powershell
+   stripe login
+   stripe listen --forward-to localhost:8001/api/payments/webhook
+   ```
+
+3. Copy the `whsec_...` signing secret printed by `stripe listen` into `STRIPE_WEBHOOK_SECRET` in `backend\.env`. In a second terminal, restart the API:
+
+   ```powershell
+   docker compose up -d --force-recreate api
+   ```
+
+4. Use the app's “Top up via Stripe” or “Pay expense via Stripe” button and complete Checkout with a Stripe test card such as `4242 4242 4242 4242`, a future expiry date, and any CVC.
+
+The app saves a paid transaction only after validating Stripe's signed webhook event. Without the webhook listener and signing secret, Stripe cannot confirm the payment to the local app. Use test-mode credentials only. Exchange rates are fetched from ExchangeRate-API's free endpoint and may be delayed; converted display values are estimates, not settlement amounts.
 
 ## Tests and checks
 

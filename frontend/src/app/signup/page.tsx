@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, User } from "@/lib/api";
@@ -30,7 +31,9 @@ export default function SignupPage() {
   return (
     <main className="auth-page">
       <section className="auth-story">
-        <Link className="brand" href="/">बchat<span>.</span></Link>
+        <Link className="brand" href="/" aria-label="Artha Pragya home">
+          <Image src="/arthapragya.png" alt="Artha Pragya" width={2151} height={731} className="brand-image" />
+        </Link>
         <div className="story-copy">
           <p className="eyebrow">YOUR MONEY, WITH MORE CLARITY</p>
           <h1>Small habits.<br />Stronger finances.</h1>
@@ -57,7 +60,6 @@ export default function SignupPage() {
           </form>
           <p className="switch-auth">Already have an account? <Link href="/login">Sign in</Link></p>
           <Link className="back-home" href="/">← Back to home</Link>
-          <p className="privacy-note">Your account is stored in this app&apos;s local database.</p>
         </div>
       </section>
     </main>

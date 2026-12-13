@@ -14,8 +14,8 @@ body { margin: 0; color: var(--ink); background: var(--canvas); font-family: Ari
 a { color: inherit; }
 button, input, select { font: inherit; }
 button { cursor: pointer; }
-.brand { color: inherit; text-decoration: none; font-size: 24px; font-weight: 750; letter-spacing: -.8px; }
-.brand span { color: #96c5a5; }
+.brand { width: 170px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; padding: 5px 8px; border-radius: 7px; background: transparent; text-decoration: none; }
+.brand-image { display: block; width: 100%; height: auto; }
 .eyebrow { color: #668170; font-weight: 700; font-size: 10px; letter-spacing: 1.5px; margin: 0 0 13px; }
 .button { border: 0; border-radius: 8px; min-height: 42px; padding: 0 16px; display: inline-flex; gap: 15px; align-items: center; justify-content: center; text-decoration: none; font-weight: 650; font-size: 12px; transition: .15s ease; }
 .button-dark { color: #fff; background: var(--green); }
@@ -105,7 +105,7 @@ button { cursor: pointer; }
 .loading-screen { min-height: 100vh; display: grid; place-items: center; color: var(--muted); }
 .app-shell { display: flex; min-height: 100vh; }
 .sidebar { width: 236px; position: fixed; inset: 0 auto 0 0; display: flex; flex-direction: column; padding: 28px 17px 18px; background: #fff; border-right: 1px solid var(--line); z-index: 4; }
-.sidebar .brand { color: var(--ink); padding: 0 12px; }
+.sidebar .brand { width: 176px; margin: 0 12px; }
 .side-label { margin: 51px 12px 12px; color: #9aa39c; font-weight: 700; letter-spacing: 1.4px; font-size: 9px; }
 .side-nav { display: grid; gap: 5px; }
 .nav-item { width: 100%; border: 0; background: transparent; padding: 12px; border-radius: 8px; display: flex; gap: 12px; align-items: center; text-align: left; color: #647068; font-weight: 600; font-size: 12px; text-decoration: none; }
@@ -159,11 +159,29 @@ button { cursor: pointer; }
 .empty-table strong { color: #4b584e; font-size: 12px; }
 .empty-table p { font-size: 10px; margin: 6px 0 0; }
 .page-alert { margin-top: 0; }
+.currency-balance { display: grid; grid-template-columns: 1fr minmax(150px, .45fr) 1fr; gap: 20px; align-items: center; padding: 20px; margin-bottom: 17px; }
+.currency-balance > div:first-child { display: grid; gap: 6px; }
+.currency-balance .eyebrow { margin: 0; }
+.currency-balance strong { font-size: 24px; letter-spacing: -.8px; }
+.currency-balance small { color: #849087; font-size: 10px; line-height: 1.5; }
+.currency-balance label { display: grid; gap: 8px; color: #39453d; font-size: 10px; font-weight: 600; }
+.currency-balance select { height: 38px; padding: 0 10px; border: 1px solid #dfe5df; border-radius: 8px; color: var(--ink); background: #fff; }
+.converted-balance { display: grid; justify-items: end; gap: 6px; text-align: right; }
+.converted-balance small { max-width: 290px; }
+.stripe-button { color: var(--green); }
+.payment-note { margin: -5px 0 0; color: #89938c; font-size: 10px; line-height: 1.5; }
+.payment-result { max-width: 560px; margin: 70px auto; padding: 30px; text-align: center; }
+.payment-result h1 { margin: 0 0 12px; font-size: 28px; }
+.payment-result p { color: var(--muted); line-height: 1.7; }
+.payment-result .panel { padding: 24px; }
+.payment-result .button { margin: 8px; }
 
 @media (max-width: 1000px) {
   .landing-hero { gap: 35px; }
   .landing-feature-grid { grid-template-columns: repeat(2, 1fr); }
   .transaction-layout { grid-template-columns: 1fr; }
+  .currency-balance { grid-template-columns: 1fr 1fr; }
+  .converted-balance { grid-column: 1 / -1; justify-items: start; text-align: left; }
 }
 @media (max-width: 680px) {
   .landing-nav { height: 62px; padding: 0 16px; }
@@ -182,8 +200,7 @@ button { cursor: pointer; }
   .auth-story { display: none; }
   .auth-panel { min-height: 100vh; padding: 25px; }
   .sidebar { width: 68px; padding: 20px 8px; }
-  .sidebar .brand { padding: 0; font-size: 0; }
-  .sidebar .brand:first-letter { font-size: 24px; }
+  .sidebar .brand { width: 48px; margin: 0 auto; padding: 3px; }
   .side-label { display: none; }
   .nav-item { justify-content: center; padding: 12px 3px; font-size: 0; }
   .nav-icon { font-size: 18px; }
@@ -193,5 +210,9 @@ button { cursor: pointer; }
   .top-add { padding: 0 10px; font-size: 10px; }
   .breadcrumb { display: none; }
   .page-content { padding: 26px 14px; }
+  .currency-balance { gap: 14px; padding: 16px; }
+  .currency-balance > div:first-child strong { font-size: 20px; }
+  .currency-balance label { max-width: 150px; }
+  .converted-balance { grid-column: 1 / -1; }
   .transaction-form-panel, .transactions-panel { padding: 16px; }
 }

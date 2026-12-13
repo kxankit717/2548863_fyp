@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { ReactNode, useEffect, useState } from "react";
 import { ApiError, api, User } from "@/lib/api";
@@ -58,7 +59,9 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   return (
     <main className="app-shell">
       <aside className="sidebar">
-        <Link href="/" className="brand">बchat<span>.</span></Link>
+        <Link href="/overview" className="brand" aria-label="Artha Pragya overview">
+          <Image src="/arthapragyadark.png" alt="Artha Pragya" width={2156} height={729} className="brand-image" />
+        </Link>
         <div className="side-label">WORKSPACE</div>
         <nav className="side-nav" aria-label="Main navigation">
           {navigation.map((item) => (

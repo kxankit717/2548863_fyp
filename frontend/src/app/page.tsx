@@ -1,13 +1,45 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { ApiError, api, User } from "@/lib/api";
 import { formatNpr } from "@/lib/currency";
 
 export default function Home() {
+  const router = useRouter();
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [sessionError, setSessionError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    api<User>("/api/auth/me")
+      .then(() => router.replace("/overview"))
+      .catch((reason: unknown) => {
+        if (!active) return;
+        if (reason instanceof ApiError && reason.status === 401) {
+          setCheckingSession(false);
+          return;
+        }
+        setSessionError(reason instanceof Error ? reason.message : "Could not check your session.");
+        setCheckingSession(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [router]);
+
+  if (checkingSession) return <main className="loading-screen">Checking your session…</main>;
+
   return (
     <main className="landing-page">
+      {sessionError && <p className="alert" role="alert">{sessionError}</p>}
       <header className="landing-nav">
-        <Link href="/" className="brand">बchat<span>.</span></Link>
+        <Link href="/" className="brand" aria-label="Artha Pragya home">
+          <Image src="/arthapragyadark.png" alt="Artha Pragya" width={2156} height={729} className="brand-image" />
+        </Link>
         <nav aria-label="Landing page navigation">
           <a href="#about">About</a>
           <a href="#features">Features</a>
@@ -72,7 +104,7 @@ export default function Home() {
       <section className="landing-about" id="about">
         <div><p className="eyebrow">MONEY MANAGEMENT, MADE APPROACHABLE</p><h2>A little more clarity can go a long way.</h2></div>
         <p>
-          Bchat is a personal expense tracker designed to help you record daily spending and organize it into
+          Artha Pragya is a personal expense tracker designed to help you record daily spending and organize it into
           categories. Whether you&apos;re a student or working professional, start with the picture you have today
           and build healthier financial habits at your own pace.
         </p>
@@ -90,7 +122,9 @@ export default function Home() {
       </section>
 
       <footer className="landing-footer">
-        <Link href="/" className="brand">बchat<span>.</span></Link>
+        <Link href="/" className="brand" aria-label="Artha Pragya home">
+          <Image src="/arthapragyadark.png" alt="Artha Pragya" width={2156} height={729} className="brand-image" />
+        </Link>
         <span>Personal finance, made clear.</span>
         <Link href="/login">Sign in</Link>
       </footer>

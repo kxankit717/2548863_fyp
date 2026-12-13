@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, User } from "@/lib/api";
@@ -33,7 +34,7 @@ export default function LoginPage() {
         <label>Password<input required type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Your password" /></label>
         <button className="button button-dark full-width" disabled={working}>{working ? "Please wait…" : "Sign in"}<span>→</span></button>
       </form>
-      <p className="switch-auth">New to Bchat? <Link href="/signup">Create an account</Link></p>
+      <p className="switch-auth">New to Artha Pragya? <Link href="/signup">Create an account</Link></p>
     </AuthLayout>
   );
 }
@@ -42,7 +43,9 @@ function AuthLayout({ children, error, mode }: { children: React.ReactNode; erro
   return (
     <main className="auth-page">
       <section className="auth-story">
-        <Link className="brand" href="/">बchat<span>.</span></Link>
+        <Link className="brand" href="/" aria-label="Artha Pragya home">
+          <Image src="/arthapragya.png" alt="Artha Pragya" width={2151} height={731} className="brand-image" />
+        </Link>
         <div className="story-copy">
           <p className="eyebrow">YOUR MONEY, WITH MORE CLARITY</p>
           <h1>Small habits.<br />Stronger finances.</h1>
@@ -58,12 +61,11 @@ function AuthLayout({ children, error, mode }: { children: React.ReactNode; erro
       <section className="auth-panel">
         <div className="auth-card">
           <p className="eyebrow">{mode === "login" ? "WELCOME BACK" : "GET STARTED"}</p>
-          <h2>{mode === "login" ? "Sign in to Bchat" : "Create your account"}</h2>
+          <h2>{mode === "login" ? "Sign in to Artha Pragya" : "Create your account"}</h2>
           <p className="muted">{mode === "login" ? "Pick up right where you left off." : "Your finances, organized in one place."}</p>
           {error && <div className="alert" role="alert">{error}</div>}
           {children}
           <Link className="back-home" href="/">← Back to home</Link>
-          <p className="privacy-note">Your account is stored in this app&apos;s local database.</p>
         </div>
       </section>
     </main>

@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+import json
+import logging
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Annotated, Literal
+from urllib.error import URLError
+from urllib.request import Request as UrlRequest, urlopen
+from uuid import uuid4
 
-from fastapi import Cookie, Depends, FastAPI, HTTPException, Response, status
+import stripe
+from fastapi import Cookie, Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from jose import JWTError, jwt
 from pwdlib import PasswordHash
@@ -15,6 +21,10 @@ from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String, create_engin
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
 CURRENCY_CODE = "NPR"
+STRIPE_CURRENCY = "usd"
+EXCHANGE_RATE_URL = "https://open.er-api.com/v6/latest/NPR"
+DISPLAY_CURRENCIES = {"NPR", "USD", "EUR", "GBP", "INR"}
+logger = logging.getLogger(__name__)
 
 
 class Settings(BaseSettings):
@@ -22,6 +32,8 @@ class Settings(BaseSettings):
     secret_key: str = Field(min_length=48)
     cookie_secure: bool = False
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001"
+    stripe_secret_key: str = ""
+    stripe_webhook_secret: str = ""
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
@@ -59,6 +71,24 @@ class Transaction(Base):
     occurred_on: Mapped[date] = mapped_column(Date, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     user: Mapped[User] = relationship(back_populates="transactions")
+
+
+class PaymentAttempt(Base):
+    __tablename__ = "payment_attempts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    amount_npr: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    amount_usd_cents: Mapped[int] = mapped_column()
+    exchange_rate: Mapped[Decimal] = mapped_column(Numeric(16, 10))
+    category: Mapped[str] = mapped_column(String(80))
+    note: Mapped[str] = mapped_column(String(255), default="")
+    occurred_on: Mapped[date] = mapped_column(Date)
+    stripe_session_id: Mapped[str | None] = mapped_column(String(255), unique=True)
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    transaction_id: Mapped[int | None] = mapped_column(ForeignKey("transactions.id"), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
 
 class Credentials(BaseModel):
@@ -134,7 +164,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Bchat Expense Tracker API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Artha Pragya Expense Tracker API", version="1.0.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],
@@ -206,6 +236,46 @@ def transaction_dict(item: Transaction) -> dict:
     }
 
 
+def exchange_rate(target: str) -> tuple[Decimal, str]:
+    if target not in DISPLAY_CURRENCIES:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unsupported display currency.")
+    if target == CURRENCY_CODE:
+        return Decimal("1"), "Same currency"
+
+    request = UrlRequest(EXCHANGE_RATE_URL, headers={"User-Agent": "ArthaPragya/1.0"})
+    try:
+        with urlopen(request, timeout=8) as response:
+            data = json.loads(response.read())
+    except (URLError, TimeoutError, json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "The exchange-rate service is unavailable. Try again later.",
+        ) from error
+
+    try:
+        if data.get("result") != "success" or data.get("base_code") != CURRENCY_CODE:
+            raise ValueError("Unexpected exchange-rate response.")
+        rate = Decimal(str(data["rates"][target]))
+    except (KeyError, TypeError, ValueError, InvalidOperation) as error:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "The exchange-rate service returned an invalid rate.",
+        ) from error
+
+    if not rate.is_finite() or rate <= 0:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "The exchange-rate service returned an invalid rate.")
+    return rate, str(data.get("time_last_update_utc", "Update time unavailable"))
+
+
+@app.get("/api/currency/rate")
+def get_currency_rate(
+    target: str,
+    _user: Annotated[User, Depends(require_user)],
+):
+    rate, updated_at = exchange_rate(target.upper())
+    return {"base": CURRENCY_CODE, "target": target.upper(), "rate": float(rate), "updated_at": updated_at}
+
+
 @app.get("/api/transactions")
 def list_transactions(user: Annotated[User, Depends(require_user)], db: Annotated[Session, Depends(get_db)]):
     items = db.scalars(
@@ -214,6 +284,203 @@ def list_transactions(user: Annotated[User, Depends(require_user)], db: Annotate
         .order_by(Transaction.occurred_on.desc(), Transaction.id.desc())
     )
     return [transaction_dict(item) for item in items]
+
+
+def object_value(item, key: str, default=None):
+    if isinstance(item, dict):
+        return item.get(key, default)
+    return getattr(item, key, default)
+
+
+@app.post("/api/payments/checkout")
+def create_checkout_session(
+    payload: TransactionInput,
+    request: Request,
+    user: Annotated[User, Depends(require_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    if not settings.stripe_secret_key:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Stripe is not configured. Add STRIPE_SECRET_KEY to backend/.env.",
+        )
+
+    origin = request.headers.get("origin", "").rstrip("/")
+    allowed_origins = {item.strip().rstrip("/") for item in settings.cors_origins.split(",") if item.strip()}
+    if origin not in allowed_origins:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Checkout must be started from an allowed app origin.")
+
+    rate, _ = exchange_rate(STRIPE_CURRENCY.upper())
+    amount_usd_cents = int(
+        (payload.amount * rate * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    )
+    if amount_usd_cents < 50:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "The converted amount is below Stripe's minimum USD charge of $0.50.",
+        )
+
+    attempt = PaymentAttempt(
+        user_id=user.id,
+        kind=payload.kind,
+        amount_npr=payload.amount,
+        amount_usd_cents=amount_usd_cents,
+        exchange_rate=rate,
+        category=payload.category,
+        note=payload.note,
+        occurred_on=payload.occurred_on,
+    )
+    db.add(attempt)
+    db.commit()
+    db.refresh(attempt)
+
+    stripe.api_key = settings.stripe_secret_key
+    title = "Wallet top-up" if payload.kind == "deposit" else "Expense payment"
+    try:
+        checkout = stripe.checkout.Session.create(
+            mode="payment",
+            payment_method_types=["card"],
+            line_items=[
+                {
+                    "price_data": {
+                        "currency": STRIPE_CURRENCY,
+                        "unit_amount": amount_usd_cents,
+                        "product_data": {"name": title},
+                    },
+                    "quantity": 1,
+                }
+            ],
+            client_reference_id=attempt.id,
+            metadata={"payment_attempt_id": attempt.id},
+            success_url=f"{origin}/payments/success/{attempt.id}",
+            cancel_url=f"{origin}/payments/cancelled",
+        )
+    except stripe.StripeError as error:
+        attempt.status = "failed"
+        db.commit()
+        logger.exception("Stripe Checkout session creation failed")
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "Stripe could not start Checkout. Check your test-mode key and try again.",
+        ) from error
+
+    checkout_id = object_value(checkout, "id")
+    checkout_url = object_value(checkout, "url")
+    if not checkout_id or not checkout_url:
+        attempt.status = "failed"
+        db.commit()
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Stripe returned an incomplete Checkout session.")
+
+    attempt.stripe_session_id = checkout_id
+    db.commit()
+    return {
+        "attempt_id": attempt.id,
+        "checkout_url": checkout_url,
+        "amount_npr": float(attempt.amount_npr),
+        "amount_usd": amount_usd_cents / 100,
+        "exchange_rate": float(rate),
+    }
+
+
+@app.get("/api/payments/{attempt_id}")
+def get_payment_attempt(
+    attempt_id: str,
+    user: Annotated[User, Depends(require_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    attempt = db.scalar(
+        select(PaymentAttempt).where(
+            PaymentAttempt.id == attempt_id,
+            PaymentAttempt.user_id == user.id,
+        )
+    )
+    if attempt is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Payment attempt not found.")
+    return {
+        "id": attempt.id,
+        "status": attempt.status,
+        "kind": attempt.kind,
+        "amount_npr": float(attempt.amount_npr),
+        "amount_usd": attempt.amount_usd_cents / 100,
+        "currency": CURRENCY_CODE,
+    }
+
+
+def record_paid_checkout(checkout, db: Session) -> None:
+    metadata = object_value(checkout, "metadata", {}) or {}
+    attempt_id = object_value(metadata, "payment_attempt_id")
+    if not attempt_id:
+        return
+
+    attempt = db.scalar(
+        select(PaymentAttempt)
+        .where(PaymentAttempt.id == attempt_id)
+        .with_for_update()
+    )
+    if attempt is None or attempt.status == "succeeded":
+        return
+
+    if (
+        attempt.status != "pending"
+        or object_value(checkout, "id") != attempt.stripe_session_id
+        or object_value(checkout, "client_reference_id") != attempt.id
+        or object_value(checkout, "payment_status") != "paid"
+        or object_value(checkout, "mode") != "payment"
+        or object_value(checkout, "currency") != STRIPE_CURRENCY
+        or object_value(checkout, "amount_total") != attempt.amount_usd_cents
+    ):
+        logger.warning("Ignoring Stripe Checkout event that did not match a pending payment attempt.")
+        return
+
+    transaction = Transaction(
+        user_id=attempt.user_id,
+        kind=attempt.kind,
+        amount=attempt.amount_npr,
+        category=attempt.category,
+        note=attempt.note,
+        occurred_on=attempt.occurred_on,
+    )
+    db.add(transaction)
+    db.flush()
+    attempt.transaction_id = transaction.id
+    attempt.status = "succeeded"
+    db.commit()
+
+
+@app.post("/api/payments/webhook")
+async def stripe_webhook(request: Request, db: Annotated[Session, Depends(get_db)]):
+    if not settings.stripe_webhook_secret:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Stripe webhook is not configured. Add STRIPE_WEBHOOK_SECRET to backend/.env.",
+        )
+    signature = request.headers.get("stripe-signature")
+    if not signature:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Missing Stripe-Signature header.")
+    payload = await request.body()
+    try:
+        event = stripe.Webhook.construct_event(payload, signature, settings.stripe_webhook_secret)
+    except (ValueError, stripe.SignatureVerificationError) as error:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid Stripe webhook signature.") from error
+
+    event_type = object_value(event, "type")
+    checkout = object_value(object_value(event, "data", {}), "object", {})
+    if event_type in {"checkout.session.completed", "checkout.session.async_payment_succeeded"}:
+        record_paid_checkout(checkout, db)
+    elif event_type == "checkout.session.expired":
+        session_id = object_value(checkout, "id")
+        attempt = db.scalar(select(PaymentAttempt).where(PaymentAttempt.stripe_session_id == session_id))
+        if attempt is not None and attempt.status == "pending":
+            attempt.status = "expired"
+            db.commit()
+    elif event_type == "checkout.session.async_payment_failed":
+        session_id = object_value(checkout, "id")
+        attempt = db.scalar(select(PaymentAttempt).where(PaymentAttempt.stripe_session_id == session_id))
+        if attempt is not None and attempt.status == "pending":
+            attempt.status = "failed"
+            db.commit()
+
+    return {"received": True}
 
 
 @app.post("/api/transactions", status_code=status.HTTP_201_CREATED)
