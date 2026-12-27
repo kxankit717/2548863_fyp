@@ -1,8 +1,10 @@
 # Artha Pragya Expense Tracker
 
-A gradual rebuild of the Expense Management System. This version includes the landing page, separate signup and login pages, transaction entry, Stripe Checkout for deposits and expenses, and an exchange-rate display for the NPR ledger. The Overview, Dashboard, and Reports workspace pages are intentionally blank. The chatbot and other features are not included.
+A gradual rebuild of the Expense Management System. This version includes the landing page, separate signup and login pages, a financial overview, transaction management, a monthly spending forecast, financial reports with CSV export, and Stripe Checkout for deposits and expenses. The Dashboard route redirects to the Overview. The chatbot and automatic expense categorization are not included.
 
 The app ledger remains in Nepalese rupees (NPR / रु). Stripe Checkout charges the converted USD amount; a verified payment records the original NPR amount in the app. Display-currency conversions are estimates only and do not alter stored transactions or move money between currencies.
+
+The forecast uses linear regression when there are at least three months of expense history, and the average monthly expense otherwise. Reports show the last six months of income and expenses, all-time expense totals by category, and an export of the user's transactions as CSV. Transactions can be edited or deleted, except for Stripe-confirmed entries so payment records remain consistent.
 
 ## Requirements
 
@@ -57,7 +59,7 @@ To stop the API and database, run `docker compose down` from the project folder.
 
    ```powershell
    stripe login
-   stripe listen --forward-to localhost:8001/api/payments/webhook
+   stripe listen --events checkout.session.completed --forward-to localhost:8001/api/payments/webhook
    ```
 
 3. Copy the `whsec_...` signing secret printed by `stripe listen` into `STRIPE_WEBHOOK_SECRET` in `backend\.env`. In a second terminal, restart the API:

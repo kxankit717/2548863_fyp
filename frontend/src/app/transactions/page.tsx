@@ -22,6 +22,7 @@ export default function TransactionsPage() {
   const [category, setCategory] = useState("Food");
   const [note, setNote] = useState("");
   const [occurredOn, setOccurredOn] = useState("");
+  const [editingId, setEditingId] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [working, setWorking] = useState(false);
   const [displayCurrency, setDisplayCurrency] = useState("NPR");
@@ -67,25 +68,67 @@ export default function TransactionsPage() {
     setWorking(true);
     setError("");
     try {
-      const saved = await api<Transaction>("/api/transactions", {
-        method: "POST",
-        body: JSON.stringify({
-          kind,
-          amount: Number(amount),
-          category,
-          note,
-          occurred_on: occurredOn,
-        }),
-      });
-      setRows((current) => [saved, ...current].sort((a, b) => b.occurred_on.localeCompare(a.occurred_on) || b.id - a.id));
+      const saved = await api<Transaction>(
+        editingId === null ? "/api/transactions" : `/api/transactions/${editingId}`,
+        {
+          method: editingId === null ? "POST" : "PUT",
+          body: JSON.stringify({
+            kind,
+            amount: Number(amount),
+            category,
+            note,
+            occurred_on: occurredOn,
+          }),
+        },
+      );
+      setRows((current) => [
+        ...current.filter((row) => row.id !== saved.id),
+        saved,
+      ].sort((a, b) => b.occurred_on.localeCompare(a.occurred_on) || b.id - a.id));
       setAmount("");
       setNote("");
       setOccurredOn(localDate());
+      setEditingId(null);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not save this transaction.");
     } finally {
       setWorking(false);
     }
+  }
+
+  function editTransaction(item: Transaction) {
+    setEditingId(item.id);
+    setKind(item.kind);
+    setAmount(String(item.amount));
+    setCategory(item.category);
+    setNote(item.note);
+    setOccurredOn(item.occurred_on);
+    setError("");
+    formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  async function deleteTransaction(id: number) {
+    if (!window.confirm("Delete this transaction? This cannot be undone.")) return;
+    setError("");
+    try {
+      await api<void>(`/api/transactions/${id}`, { method: "DELETE" });
+      setRows((current) => current.filter((row) => row.id !== id));
+      if (editingId === id) {
+        setEditingId(null);
+        setAmount("");
+        setNote("");
+        setOccurredOn(localDate());
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not delete this transaction.");
+    }
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setAmount("");
+    setNote("");
+    setOccurredOn(localDate());
   }
 
   async function payWithStripe() {
@@ -142,7 +185,7 @@ export default function TransactionsPage() {
       </article>
       <div className="transaction-layout">
         <article className="panel transaction-form-panel">
-          <div className="panel-heading"><div><h2>Add a transaction</h2><p>Keep your records up to date.</p></div></div>
+          <div className="panel-heading"><div><h2>{editingId === null ? "Add a transaction" : "Edit transaction"}</h2><p>Keep your records up to date.</p></div></div>
           <form ref={formRef} className="stack-form transaction-form" onSubmit={submit}>
             <label>Type
               <select value={kind} onChange={(event) => changeKind(event.target.value as "expense" | "deposit")}>
@@ -157,11 +200,15 @@ export default function TransactionsPage() {
             </label>
             <label>Date<input required type="date" value={occurredOn} onChange={(event) => setOccurredOn(event.target.value)} /></label>
             <label>Description<input maxLength={255} value={note} onChange={(event) => setNote(event.target.value)} placeholder="What was it for?" /></label>
-            <button className="button button-dark full-width" disabled={working}>{working ? "Saving…" : `Add ${kind}`}</button>
-            <button type="button" className="button button-outline full-width stripe-button" onClick={payWithStripe} disabled={working}>
-              {working ? "Opening Stripe…" : kind === "deposit" ? "Top up via Stripe (USD)" : "Pay expense via Stripe (USD)"}
-            </button>
-            <p className="payment-note">Stripe charges the NPR amount converted to USD. A successful payment is recorded in the NPR ledger after Stripe confirms it.</p>
+            <button className="button button-dark full-width" disabled={working}>{working ? "Saving…" : editingId === null ? `Add ${kind}` : "Save changes"}</button>
+            {editingId === null
+              ? <>
+                <button type="button" className="button button-outline full-width stripe-button" onClick={payWithStripe} disabled={working}>
+                  {working ? "Opening Stripe…" : kind === "deposit" ? "Top up via Stripe (USD)" : "Pay expense via Stripe (USD)"}
+                </button>
+                <p className="payment-note">Stripe charges the NPR amount converted to USD. A successful payment is recorded in the NPR ledger after Stripe confirms it.</p>
+              </>
+              : <button type="button" className="text-button cancel-edit" onClick={cancelEdit}>Cancel editing</button>}
           </form>
         </article>
         <article className="panel transactions-panel all-transactions">
@@ -169,13 +216,14 @@ export default function TransactionsPage() {
           {rows.length ? (
             <div className="table-scroll">
               <table className="data-table">
-                <thead><tr><th>TRANSACTION</th><th>DATE</th><th>CATEGORY</th><th className="amount-column">AMOUNT</th></tr></thead>
+                <thead><tr><th>TRANSACTION</th><th>DATE</th><th>CATEGORY</th><th className="amount-column">AMOUNT</th><th>ACTIONS</th></tr></thead>
                 <tbody>{rows.map((row) => (
                   <tr key={row.id}>
                     <td><div className="transaction-description"><span className={`transaction-kind ${row.kind}`}>{row.kind === "expense" ? "↘" : "↗"}</span><span><strong>{row.note || row.category}</strong><small>{row.kind === "expense" ? "Expense" : "Deposit"}</small></span></div></td>
                     <td>{new Date(`${row.occurred_on}T00:00:00`).toLocaleDateString()}</td>
                     <td><span className="category-chip">{row.category}</span></td>
                     <td className={`amount-column ${row.kind === "expense" ? "negative" : "positive"}`}>{row.kind === "expense" ? "−" : "+"}{formatNpr(row.amount)}</td>
+                    <td><div className="row-actions"><button type="button" onClick={() => editTransaction(row)}>Edit</button><button type="button" className="delete-action" onClick={() => deleteTransaction(row.id)}>Delete</button></div></td>
                   </tr>
                 ))}</tbody>
               </table>

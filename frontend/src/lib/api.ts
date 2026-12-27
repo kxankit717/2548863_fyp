@@ -18,12 +18,15 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL
+function apiUrl(): string {
+  return process.env.NEXT_PUBLIC_API_URL
     || (typeof window === "undefined"
       ? "http://127.0.0.1:8001"
       : `${window.location.protocol}//${window.location.hostname}:8001`);
-  const response = await fetch(`${apiUrl}${path}`, {
+}
+
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(`${apiUrl()}${path}`, {
     ...init,
     credentials: "include",
     headers: {
@@ -38,4 +41,18 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
+}
+
+export async function downloadFile(path: string, filename: string): Promise<void> {
+  const response = await fetch(`${apiUrl()}${path}`, { credentials: "include" });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new ApiError(body?.detail ?? `Request failed (${response.status})`, response.status);
+  }
+  const fileUrl = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = fileUrl;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(fileUrl), 1000);
 }

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import csv
+import io
 import json
 import logging
+from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -10,13 +13,16 @@ from urllib.error import URLError
 from urllib.request import Request as UrlRequest, urlopen
 from uuid import uuid4
 
+import pandas as pd
 import stripe
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from jose import JWTError, jwt
 from pwdlib import PasswordHash
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sklearn.linear_model import LinearRegression
 from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String, create_engine, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
@@ -169,7 +175,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],
     allow_credentials=True,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Content-Type"],
 )
 
@@ -284,6 +290,172 @@ def list_transactions(user: Annotated[User, Depends(require_user)], db: Annotate
         .order_by(Transaction.occurred_on.desc(), Transaction.id.desc())
     )
     return [transaction_dict(item) for item in items]
+
+
+@app.put("/api/transactions/{transaction_id}")
+def update_transaction(
+    transaction_id: int,
+    payload: TransactionInput,
+    user: Annotated[User, Depends(require_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    item = db.scalar(select(Transaction).where(Transaction.id == transaction_id, Transaction.user_id == user.id))
+    if item is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Transaction not found.")
+    paid_attempt = db.scalar(
+        select(PaymentAttempt.id).where(
+            PaymentAttempt.transaction_id == transaction_id,
+            PaymentAttempt.status == "succeeded",
+        )
+    )
+    if paid_attempt is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Stripe-confirmed transactions cannot be edited.")
+    for key, value in payload.model_dump().items():
+        setattr(item, key, value)
+    db.commit()
+    db.refresh(item)
+    return transaction_dict(item)
+
+
+@app.delete("/api/transactions/{transaction_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_transaction(
+    transaction_id: int,
+    user: Annotated[User, Depends(require_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    item = db.scalar(select(Transaction).where(Transaction.id == transaction_id, Transaction.user_id == user.id))
+    if item is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Transaction not found.")
+    paid_attempt = db.scalar(
+        select(PaymentAttempt.id).where(
+            PaymentAttempt.transaction_id == transaction_id,
+            PaymentAttempt.status == "succeeded",
+        )
+    )
+    if paid_attempt is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Stripe-confirmed transactions cannot be deleted.")
+    db.delete(item)
+    db.commit()
+
+
+def user_transactions(db: Session, user_id: int) -> list[Transaction]:
+    return list(
+        db.scalars(
+            select(Transaction)
+            .where(Transaction.user_id == user_id)
+            .order_by(Transaction.occurred_on.desc(), Transaction.id.desc())
+        )
+    )
+
+
+def analytics(db: Session, user_id: int) -> tuple[list[Transaction], Decimal, Decimal]:
+    items = user_transactions(db, user_id)
+    income = sum((item.amount for item in items if item.kind == "deposit"), Decimal("0"))
+    expenses = sum((item.amount for item in items if item.kind == "expense"), Decimal("0"))
+    return items, income, expenses
+
+
+@app.get("/api/dashboard")
+def dashboard(user: Annotated[User, Depends(require_user)], db: Annotated[Session, Depends(get_db)]):
+    items, income, expenses = analytics(db, user.id)
+    return {
+        "balance": float(income - expenses),
+        "income": float(income),
+        "expenses": float(expenses),
+        "recent": [transaction_dict(item) for item in items[:6]],
+    }
+
+
+@app.get("/api/reports/monthly")
+def monthly_report(user: Annotated[User, Depends(require_user)], db: Annotated[Session, Depends(get_db)]):
+    items, _, _ = analytics(db, user.id)
+    current = date.today().replace(day=1)
+    month_starts = []
+    for offset in range(5, -1, -1):
+        month = current.month - offset
+        year = current.year + (month - 1) // 12
+        month = (month - 1) % 12 + 1
+        month_starts.append(date(year, month, 1))
+
+    month_keys = {month.strftime("%Y-%m") for month in month_starts}
+    grouped = defaultdict(lambda: {"income": Decimal("0"), "expenses": Decimal("0")})
+    categories: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    for item in items:
+        key = item.occurred_on.strftime("%Y-%m")
+        if key in month_keys:
+            grouped[key]["income" if item.kind == "deposit" else "expenses"] += item.amount
+        if item.kind == "expense":
+            categories[item.category] += item.amount
+
+    return {
+        "months": [
+            {
+                "month": month.strftime("%b"),
+                "key": month.strftime("%Y-%m"),
+                "income": float(grouped[month.strftime("%Y-%m")]["income"]),
+                "expenses": float(grouped[month.strftime("%Y-%m")]["expenses"]),
+            }
+            for month in month_starts
+        ],
+        "categories": [
+            {"name": name, "value": float(amount)}
+            for name, amount in sorted(categories.items())
+        ],
+    }
+
+
+@app.get("/api/forecast")
+def forecast(user: Annotated[User, Depends(require_user)], db: Annotated[Session, Depends(get_db)]):
+    items = user_transactions(db, user.id)
+    expense_rows = [
+        {"month": item.occurred_on.strftime("%Y-%m"), "amount": float(item.amount)}
+        for item in items
+        if item.kind == "expense"
+    ]
+    frame = pd.DataFrame(expense_rows, columns=["month", "amount"])
+    if frame.empty:
+        return {
+            "predicted_expense": 0.0,
+            "method": "not_enough_data",
+            "months_used": 0,
+            "history": [],
+        }
+
+    monthly = frame.groupby("month", as_index=False)["amount"].sum().sort_values("month").reset_index(drop=True)
+    values = monthly["amount"].tolist()
+    if len(values) >= 3:
+        model = LinearRegression()
+        model.fit([[index] for index in range(len(values))], values)
+        predicted = max(0.0, float(model.predict([[len(values)]])[0]))
+        method = "linear_regression"
+    else:
+        predicted = float(sum(values) / len(values))
+        method = "average"
+
+    history = [
+        {"month": row.month, "amount": round(float(row.amount), 2)}
+        for row in monthly.itertuples(index=False)
+    ]
+    return {
+        "predicted_expense": round(predicted, 2),
+        "method": method,
+        "months_used": len(values),
+        "history": history,
+    }
+
+
+@app.get("/api/reports/export")
+def export_report(user: Annotated[User, Depends(require_user)], db: Annotated[Session, Depends(get_db)]):
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(["date", "type", "category", "description", "amount"])
+    for item in user_transactions(db, user.id):
+        writer.writerow([item.occurred_on.isoformat(), item.kind, item.category, item.note, item.amount])
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="artha-pragya-transactions.csv"'},
+    )
 
 
 def object_value(item, key: str, default=None):

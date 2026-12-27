@@ -8,8 +8,8 @@ import { ApiError, api, User } from "@/lib/api";
 
 const navigation = [
   { href: "/overview", label: "Overview", icon: "◫" },
-  { href: "/dashboard", label: "Dashboard", icon: "▦" },
   { href: "/transactions", label: "Transactions", icon: "↕" },
+  { href: "/forecast", label: "Forecast", icon: "⌁" },
   { href: "/reports", label: "Reports", icon: "▥" },
 ];
 
